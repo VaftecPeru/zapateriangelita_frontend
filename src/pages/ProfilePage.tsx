@@ -1,6 +1,8 @@
 import LoadingScreen from '../components/LoadingScreen';
 import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { getImageUrl } from '../config/api';
+import fallbackImage from '../assets/foto1.jpg';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, Mail, Calendar, Package, Heart, ChevronDown, Settings, Phone, Save, LogOut, KeyRound } from 'lucide-react';
 import { Order, orderService, userService } from '../services/crudService';
@@ -31,7 +33,7 @@ const Logo = ({ light = false }: { light?: boolean }) => {
 };
 
 const ProfilePage = () => {
-    const { user, loading, favorites, toggleFavorite, updateUser, logout } = useAuth();
+    const { user, loading, favorites, toggleFavorite, favoritesBusy, favoriteError, retryFavorites, updateUser, logout } = useAuth();
     const navigate = useNavigate();
     const [activeTab, setActiveTab] = useState<'info' | 'purchases' | 'favorites'>('info');
     const [bookings, setBookings] = useState<Order[]>([]);
@@ -429,6 +431,8 @@ const ProfilePage = () => {
                                     <div className="w-2 h-2 bg-[#e30613] rounded-full" /> Guardado en Favoritos
                                 </h3>
 
+                                {favoriteError && <p role="alert">{favoriteError} <button type="button" onClick={retryFavorites}>Reintentar</button></p>}
+                                {favoritesBusy && <p role="status">Actualizando favoritos…</p>}
                                 {favorites.length > 0 ? (
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                         {favorites.map((fav) => (
@@ -438,15 +442,17 @@ const ProfilePage = () => {
                                             >
                                                 <div className="relative aspect-[4/3] rounded-xl overflow-hidden mb-4">
                                                     <img
-                                                        src={fav.img}
-                                                        alt={fav.title}
+                                                        src={fav.image || fav.imageList?.[0] || getImageUrl(fav.img || fav.images?.[0]) || fallbackImage}
+                                                        alt={fav.name || fav.title}
                                                         className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
                                                         style={{ mixBlendMode: 'multiply', background: '#fff' }}
                                                     />
                                                     <button
+                                                        type="button"
+                                                        disabled={favoritesBusy || Boolean(favoriteError)}
                                                         onClick={(e) => {
                                                             e.stopPropagation();
-                                                            toggleFavorite(fav);
+                                                            void toggleFavorite(fav);
                                                         }}
                                                         className="absolute top-3 right-3 w-9 h-9 grid place-items-center rounded-full bg-white/90 transition-transform active:scale-90"
                                                         aria-label="Quitar de favoritos"
@@ -455,12 +461,12 @@ const ProfilePage = () => {
                                                     </button>
                                                 </div>
                                                 <div className="px-2 pb-2">
-                                                    <h4 className="text-lg font-black text-[#121212] leading-tight mb-2 tracking-tight">{fav.title}</h4>
+                                                    <h4 className="text-lg font-black text-[#121212] leading-tight mb-2 tracking-tight">{fav.name || fav.title}</h4>
                                                     <div className="flex justify-between items-end">
                                                         <div className="space-y-1">
-                                                            <p className="text-lg font-black text-[#e30613] tracking-tight">{fav.price}</p>
+                                                            <p className="text-lg font-black text-[#e30613] tracking-tight">{new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(Number(fav.discounted_price ?? fav.salePrice ?? fav.price))}</p>
                                                         </div>
-                                                        <button className="p-2.5 bg-[#121212] text-white rounded-full hover:bg-[#e30613] transition-colors">
+                                                        <button type="button" onClick={() => navigate(`/producto/${fav.id}`)} className="p-2.5 bg-[#121212] text-white rounded-full hover:bg-[#e30613] transition-colors">
                                                             Ver
                                                         </button>
                                                     </div>
