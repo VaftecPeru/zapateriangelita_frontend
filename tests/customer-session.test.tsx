@@ -123,6 +123,46 @@ async function run() {
     assert.equal(localStorage.getItem('token'), 'new-token'); assert.equal(auth.user?.id, 17);
   });
 
+  // Favorites must use the authenticated API, not browser-global storage.
+  const savedGet = apiClient.get;
+  const savedPost = apiClient.post;
+  let favoritePosts = 0;
+  const product = { id: 42, name: 'Zapato', price: 199 };
+  let active = false;
+  (apiClient as any).get = async (url: string) => {
+    assert.equal(url, '/favorites');
+    return { data: active ? [{ product_id: 42, product }] : [] };
+  };
+  (apiClient as any).post = async (url: string, payload: any) => {
+    assert.equal(url, '/favorites');
+    assert.deepEqual(payload, { product_id: 42 });
+    favoritePosts++;
+    active = !active;
+    return { data: { active } };
+  };
+  authService.getProfile = async () => ({ data: customer } as any);
+  await mount(provider(), 'favorite-token');
+  await act(async () => { await Promise.all([auth.toggleFavorite(product), auth.toggleFavorite(product)]); });
+  check('Favorito persistido y doble clic bloqueado', () => {
+    assert.equal(favoritePosts, 1);
+    assert.deepEqual(auth.favorites.map(f => f.id), [42]);
+    assert.equal(localStorage.getItem('favorites'), null);
+  });
+  await mount(provider(), 'favorite-token');
+  check('Recarga obtiene favoritos del servidor', () => assert.equal(auth.favorites[0]?.id, 42));
+  await act(async () => { await auth.toggleFavorite(product); });
+  check('Quitar favorito confirma estado del servidor', () => assert.equal(auth.favorites.length, 0));
+  (apiClient as any).post = async () => { throw new Error('offline'); };
+  await act(async () => { await auth.toggleFavorite(product); });
+  check('Fallo de red no inventa favoritos', () => {
+    assert.equal(auth.favorites.length, 0);
+    assert.ok(auth.favoriteError);
+  });
+  await act(async () => { auth.retryFavorites(); });
+  check('Reintento recupera lista del servidor', () => assert.equal(auth.favoriteError, null));
+  (apiClient as any).get = savedGet;
+  (apiClient as any).post = savedPost;
+
   let loginCalls = 0;
   let resolveLogin: ((value: any) => void) | undefined;
   authService.login = () => {

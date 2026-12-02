@@ -23,6 +23,7 @@ import { getImageUrl } from "../config/api";
 import { getCatalogName } from '../utils/catalogName';
 import { getActiveColorImages, getColorVariantValue } from "../utils/colorVariantLookup";
 import { useCart } from "../hooks/useCart";
+import { useAuth } from '../hooks/useAuth';
 import { useSiteLogo } from '../hooks/useSiteLogo';
 import brandLogo from "../assets/brand/logo-angelita-horizontal.png";
 import fallbackImage from "../assets/foto1.jpg";
@@ -166,7 +167,7 @@ export default function ProductDetailPage() {
   const [loading, setLoading] = useState(true);
   const showPreloader = usePreloaderMinimum(productId);
   const [error, setError] = useState(false);
-  const [isFavorite, setIsFavorite] = useState(false);
+  const { isAuthenticated, loading: authLoading, favorites, toggleFavorite: saveFavorite, favoritesBusy, favoriteError, retryFavorites } = useAuth();
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [selectedSize, setSelectedSize] = useState<string | null>(null);
   const [toast, setToast] = useState<{ product: any } | null>(null);
@@ -313,7 +314,15 @@ export default function ProductDetailPage() {
     }
   };
 
-  const toggleFavorite = () => setIsFavorite(!isFavorite);
+  const isFavorite = favorites.some(fav => Number(fav.id) === Number(product.id));
+  const toggleFavorite = () => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      navigate('/login', { state: { from: '/producto/' + product.id } });
+      return;
+    }
+    void saveFavorite(product);
+  };
 
   const quantityChoices = Array.from({ length: Math.min(Math.max(selectedStock, 0), 10) }, (_, index) => index + 1);
 
@@ -406,9 +415,10 @@ export default function ProductDetailPage() {
         <Logo src={siteLogo} />
 
         <div className="header-actions">
-          <button type="button" className="favorite-button" onClick={toggleFavorite} aria-label={isFavorite ? "Quitar de favoritos" : "Agregar a favoritos"} aria-pressed={isFavorite}>
+          <button type="button" className="favorite-button" disabled={authLoading || favoritesBusy || Boolean(favoriteError)} onClick={toggleFavorite} aria-label={isFavorite ? "Quitar de favoritos" : "Agregar a favoritos"} aria-pressed={isFavorite}>
             <Heart size={19} fill={isFavorite ? "currentColor" : "none"} />
           </button>
+          {favoriteError && isAuthenticated && <span role="alert">{favoriteError} <button type="button" onClick={retryFavorites}>Reintentar</button></span>}
           <button type="button" className="share-button" onClick={shareProduct} aria-label="Compartir">
             <Share2 size={19} />
           </button>

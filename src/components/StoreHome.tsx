@@ -225,7 +225,7 @@ function SectionTitle({ eyebrow, title, action, onActionClick }: { eyebrow?: str
   );
 }
 
-function ProductCard({ product, onFavorite, isFavorite, onAddToCart }: any) {
+function ProductCard({ product, onFavorite, isFavorite, onAddToCart, favoritesDisabled }: any) {
   const discountValue = String(product.discount || '').replace(/[%\s]/g, '');
   const discountLabel = discountValue && !Number.isNaN(Number(discountValue))
     ? `-${Math.abs(Number(discountValue))}%`
@@ -240,7 +240,8 @@ function ProductCard({ product, onFavorite, isFavorite, onAddToCart }: any) {
           aria-pressed={isFavorite}
           className={`favorite-button ${isFavorite ? "is-active" : ""}`}
           type="button"
-          onClick={(event) => { event.preventDefault(); onFavorite(product.id); }}
+          disabled={favoritesDisabled}
+          onClick={(event) => { event.preventDefault(); event.stopPropagation(); onFavorite(product); }}
           aria-label={`${isFavorite ? "Quitar" : "Agregar"} ${product.name} de favoritos`}
         >
           <Heart size={18} fill={isFavorite ? "currentColor" : "none"} />
@@ -312,13 +313,12 @@ export default function StoreHome() {
   const [catalogError, setCatalogError] = useState(false);
   const [catalogReloadKey, setCatalogReloadKey] = useState(0);
   const [searchText, setSearchText] = useState("");
-  const [favorites, setFavorites] = useState<number[]>([]);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState<boolean>(false);
   const { categoryName } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, loading: authLoading, favorites, toggleFavorite: saveFavorite, favoritesBusy, favoriteError, retryFavorites } = useAuth();
   const { cart, removeFromCart, cartCount, cartTotal, clearCart } = useCart();
   const [toast, setToast] = useState<{ product: any } | null>(null);
   const [checkoutNotice, setCheckoutNotice] = useState<{ title: string; message: string; requiresLogin: boolean } | null>(null);
@@ -490,10 +490,13 @@ export default function StoreHome() {
     };
   }, [menuOpen, cartOpen]);
 
-  const toggleFavorite = (id: number) => {
-    setFavorites((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    );
+  const toggleFavorite = (product: Product) => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      navigate('/login', { state: { from: location.pathname + location.search } });
+      return;
+    }
+    void saveFavorite(product);
   };
 
   const toggleDropdown = (name: string) => {
@@ -953,7 +956,7 @@ export default function StoreHome() {
                   </button>
                 </div>
               ) : catalogProducts.length > 0 ? catalogPagination.paginatedItems.map((product: any) => (
-                <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.includes(product.id)} onAddToCart={handleAddToCart} />
+                <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.some(fav => Number(fav.id) === Number(product.id))} favoritesDisabled={authLoading || favoritesBusy || Boolean(favoriteError)} onAddToCart={handleAddToCart} />
               )) : (
                 <p className="offers-results__empty">No hay productos con estos filtros.</p>
               )}
@@ -978,7 +981,7 @@ export default function StoreHome() {
             loading={catalogLoading}
             error={catalogError}
             onRetry={() => setCatalogReloadKey((current) => current + 1)}
-            renderProduct={product => <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.includes(product.id)} onAddToCart={handleAddToCart} />}
+            renderProduct={product => <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.some(fav => Number(fav.id) === Number(product.id))} favoritesDisabled={authLoading || favoritesBusy || Boolean(favoriteError)} onAddToCart={handleAddToCart} />}
           />
         ) : (
           statusFilter === 'oferta' || statusFilter === 'nuevo' ? (
@@ -1057,7 +1060,7 @@ export default function StoreHome() {
                   </div>
                   <div key={offerPage} className="ui-motion-page offers-results__grid">
                     {visibleOfferProducts.length > 0 ? visibleOfferProducts.map((product: any) => (
-                      <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.includes(product.id)} onAddToCart={handleAddToCart} />
+                      <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.some(fav => Number(fav.id) === Number(product.id))} favoritesDisabled={authLoading || favoritesBusy || Boolean(favoriteError)} onAddToCart={handleAddToCart} />
                     )) : (
                       <p className="offers-results__empty">No hay productos disponibles en esta categoría.</p>
                     )}
@@ -1095,7 +1098,7 @@ export default function StoreHome() {
                   </div>
                   <div key={categoryCatalogPagination.page} className="ui-motion-page product-grid">
                     {categoryProducts.length > 0 ? categoryCatalogPagination.paginatedItems.map((product: any) => (
-                      <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.includes(product.id)} onAddToCart={handleAddToCart} />
+                      <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.some(fav => Number(fav.id) === Number(product.id))} favoritesDisabled={authLoading || favoritesBusy || Boolean(favoriteError)} onAddToCart={handleAddToCart} />
                     )) : (
                       <p className="offers-results__empty">No hay productos en esta subcategoría.</p>
                     )}
@@ -1145,7 +1148,7 @@ export default function StoreHome() {
               <div className="product-grid">
                 {filteredProducts.length > 0 ? (
                   categoryPagination.paginatedItems.map((product: any) => (
-                    <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.includes(product.id)} onAddToCart={handleAddToCart} />
+                    <ProductCard key={product.id} product={product} onFavorite={toggleFavorite} isFavorite={favorites.some(fav => Number(fav.id) === Number(product.id))} favoritesDisabled={authLoading || favoritesBusy || Boolean(favoriteError)} onAddToCart={handleAddToCart} />
                   ))
                 ) : (
                   <p style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '40px', color: '#888' }}>
@@ -1170,6 +1173,9 @@ export default function StoreHome() {
         )}
       </main>
 
+      {favoriteError && isAuthenticated && <div role="alert" className="shell" style={{ padding: 12, color: '#b91c1c' }}>
+        {favoriteError} <button type="button" onClick={retryFavorites}>Reintentar</button>
+      </div>}
       <footer className="footer">
         <div className="shell footer__grid">
           <div className="footer__brand">
