@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { authService } from '../services/authService';
+import apiClient from '../services/apiClient';
 
 interface User {
     id: number;
@@ -22,7 +23,10 @@ interface AuthContextType {
     login: (userData: User, token: string) => void;
     logout: () => Promise<void>;
     updateUser: (userData: Partial<User>) => void;
-    toggleFavorite: (property: any) => void;
+    toggleFavorite: (product: any) => Promise<void>;
+    favoritesBusy: boolean;
+    favoriteError: string | null;
+    retryFavorites: () => void;
     isAuthenticated: boolean;
 }
 
@@ -35,6 +39,38 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const [sessionError, setSessionError] = useState<string | null>(null);
     const sessionVersion = useRef(0);
+    const [favoritesBusy, setFavoritesBusy] = useState(false);
+    const [favoriteError, setFavoriteError] = useState<string | null>(null);
+    const [favoriteReload, setFavoriteReload] = useState(0);
+    const favoriteScope = useRef<{ version: number; token: string; ready: boolean; busy: boolean } | null>(null);
+    const favoriteToken = user ? localStorage.getItem('token') : null;
+
+    const retryFavorites = () => setFavoriteReload(value => value + 1);
+
+    // MySQL is the source of truth; never share a browser-wide list between accounts.
+    useEffect(() => {
+        favoriteScope.current = null;
+        setFavorites([]);
+        setFavoriteError(null);
+        setFavoritesBusy(false);
+        if (!user?.id || !favoriteToken || loading) return;
+        const scope = { version: sessionVersion.current, token: favoriteToken, ready: false, busy: true };
+        favoriteScope.current = scope;
+        const current = () => favoriteScope.current === scope &&
+            sessionVersion.current === scope.version && localStorage.getItem('token') === scope.token;
+        setFavoritesBusy(true);
+        void apiClient.get('/favorites').then(({ data }) => {
+            if (!current()) return;
+            if (!Array.isArray(data)) throw new Error('Invalid favorites response');
+            setFavorites(data.filter(row => row?.product?.id != null).map(row => row.product));
+            scope.ready = true;
+        }).catch(() => {
+            if (current()) setFavoriteError('No pudimos cargar tus favoritos. Reintenta.');
+        }).finally(() => {
+            if (current()) { scope.busy = false; setFavoritesBusy(false); }
+        });
+        return () => { if (favoriteScope.current === scope) favoriteScope.current = null; };
+    }, [user?.id, favoriteToken, loading, favoriteReload]);
 
     const restoreSession = useCallback(async () => {
         const version = ++sessionVersion.current;
@@ -74,12 +110,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }, []);
 
     useEffect(() => {
-        try {
-            const stored = JSON.parse(localStorage.getItem('favorites') || '[]');
-            setFavorites(Array.isArray(stored) ? stored : []);
-        } catch {
-            localStorage.removeItem('favorites');
-        }
+        // Legacy global favorites are not imported into any account.
+        localStorage.removeItem('favorites');
         void restoreSession();
         return () => { sessionVersion.current += 1; };
     }, [restoreSession]);
@@ -89,6 +121,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             throw new Error('El servidor no devolvió una sesión válida.');
         }
         sessionVersion.current += 1;
+        favoriteScope.current = null;
+        setFavorites([]);
+        setFavoriteError(null);
+        setFavoriteReload(value => value + 1);
         setSessionError(null);
         setLoading(false);
         localStorage.setItem('user', JSON.stringify(userData));
@@ -108,7 +144,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 localStorage.removeItem('token');
                 localStorage.removeItem('favorites');
                 setUser(null);
+                favoriteScope.current = null;
                 setFavorites([]);
+                setFavoriteError(null);
+                setFavoritesBusy(false);
                 setSessionError(null);
                 setLoading(false);
             }
@@ -124,22 +163,36 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         });
     };
 
-    const toggleFavorite = (property: any) => {
-        setFavorites(prev => {
-            const isFavorite = prev.some(p => p.id === property.id);
-            let newFavs;
-            if (isFavorite) {
-                newFavs = prev.filter(p => p.id !== property.id);
-            } else {
-                newFavs = [...prev, property];
+    const toggleFavorite = async (product: any) => {
+        const scope = favoriteScope.current;
+        const id = Number(product?.id);
+        if (!scope || !scope.ready || scope.busy || !Number.isSafeInteger(id) || id <= 0) return;
+        const current = () => favoriteScope.current === scope &&
+            sessionVersion.current === scope.version && localStorage.getItem('token') === scope.token;
+        if (!current()) return;
+        scope.busy = true;
+        setFavoritesBusy(true);
+        setFavoriteError(null);
+        try {
+            const { data } = await apiClient.post('/favorites', { product_id: id });
+            if (!current()) return;
+            if (typeof data?.active !== 'boolean') throw new Error('Invalid favorites response');
+            setFavorites(prev => data.active
+                ? [...prev.filter(item => Number(item.id) !== id), product]
+                : prev.filter(item => Number(item.id) !== id));
+        } catch {
+            if (current()) {
+                // The request may have reached the server: reload before allowing another toggle.
+                scope.ready = false;
+                setFavoriteError('No pudimos confirmar el cambio. Recarga tus favoritos antes de reintentar.');
             }
-            localStorage.setItem('favorites', JSON.stringify(newFavs));
-            return newFavs;
-        });
+        } finally {
+            if (current()) { scope.busy = false; setFavoritesBusy(false); }
+        }
     };
 
     return (
-        <AuthContext.Provider value={{ user, loading, sessionError, retrySession: restoreSession, favorites, login, logout, updateUser, toggleFavorite, isAuthenticated: !!user }}>
+        <AuthContext.Provider value={{ user, loading, sessionError, retrySession: restoreSession, favorites, login, logout, updateUser, toggleFavorite, favoritesBusy, favoriteError, retryFavorites, isAuthenticated: !!user }}>
             {children}
         </AuthContext.Provider>
     );
